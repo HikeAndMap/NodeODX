@@ -1,6 +1,6 @@
 ARG FROM_REPO=webodm/odx
 FROM ${FROM_REPO}
-MAINTAINER Piero Toffanin <pt@masseranolabs.com>
+LABEL maintainer="Piero Toffanin <pt@masseranolabs.com>"
 
 EXPOSE 3000
 
@@ -11,8 +11,8 @@ RUN mkdir /var/www
 WORKDIR "/var/www"
 COPY . /var/www
 
-ENV NVM_DIR /usr/local/nvm
-ENV NODE_VERSION 14
+ENV NVM_DIR=/usr/local/nvm
+ENV NODE_VERSION=14
 
 RUN bash install_deps.sh && \
     ln -s /code/SuperBuild/install/bin/untwine /usr/bin/untwine && \
