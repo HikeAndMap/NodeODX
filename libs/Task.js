@@ -54,6 +54,7 @@ module.exports = class Task{
         this.imageGroupsFiles = [];
         this.output = [];
         this.runningProcesses = [];
+        this.frozenSince = null; // HikeAndMap [PATCH20]: when the task was frozen (SIGSTOP), or null
         this.webhook = webhook;
         this.skipPostProcessing = skipPostProcessing;
         this.outputs = utils.parseUnsafePathsList(outputs);
@@ -267,6 +268,93 @@ module.exports = class Task{
         return this.status.code === statusCodes.RUNNING;
     }
 
+    // HikeAndMap [PATCH20]: a running task paused to free the server's memory, and continued later without losing work.
+    // Pause after this step: a request file in the task's folder; ODX (modules/task_pause.py) waits before its next
+    // program or stage while it is there, writing .paused (since when, before what). Freeze now: every process of the
+    // task is stopped at once with SIGSTOP (its memory stays taken until the system moves it to swap); NodeODX keeps
+    // answering, so WebODM does not see the node go offline. Continue (resume): the request is removed and SIGCONT sent.
+    pauseRequestPath(){
+        return path.join(this.getProjectFolderPath(), ".pause_request");
+    }
+
+    pausedMarkerPath(){
+        return path.join(this.getProjectFolderPath(), ".paused");
+    }
+
+    // {state: 'requested' | 'paused' | 'frozen', since, before} or null
+    pauseState(){
+        if (!this.isRunning()){
+            this.frozenSince = null;
+            return null;
+        }
+        let paused = null;
+        try{
+            paused = JSON.parse(fs.readFileSync(this.pausedMarkerPath(), 'utf8'));
+        }catch(e){
+            paused = null;
+        }
+        if (this.frozenSince !== null){
+            return {state: 'frozen', since: new Date(this.frozenSince).toISOString(), before: paused ? paused.before : null};
+        }
+        if (paused){
+            return {state: 'paused', since: paused.since || null, before: paused.before || null};
+        }
+        try{
+            const stat = fs.statSync(this.pauseRequestPath());
+            return {state: 'requested', since: stat.mtime.toISOString(), before: null};
+        }catch(e){
+            return null;
+        }
+    }
+
+    clearPauseFiles(){
+        [this.pauseRequestPath(), this.pausedMarkerPath()].forEach(p => {
+            try{ fs.unlinkSync(p); }catch(e){ /* not there */ }
+        });
+    }
+
+    signalProcesses(signal, cb){
+        async.each(this.runningProcesses.filter(proc => proc), (proc, done) => {
+            kill(proc.pid, signal, err => done(err));
+        }, cb);
+    }
+
+    pause(cb){
+        if (!this.isRunning()) return cb(new Error("Only a running task can be paused"));
+        fs.writeFile(this.pauseRequestPath(), new Date().toISOString(), err => {
+            if (err) cb(err);
+            else{
+                logger.info(`Pause after the current step requested for ${this.uuid}`);
+                cb(null);
+            }
+        });
+    }
+
+    freeze(cb){
+        if (!this.isRunning()) return cb(new Error("Only a running task can be frozen"));
+        if (this.frozenSince !== null) return cb(null);
+        this.signalProcesses('SIGSTOP', err => {
+            if (err) return cb(err);
+            this.frozenSince = new Date().getTime();
+            this.output.push(`[PATCH20] Frozen by NodeODX at ${new Date(this.frozenSince).toISOString()}: every process of the task stopped where it was, until Continue`);
+            logger.info(`Task ${this.uuid} frozen`);
+            cb(null);
+        });
+    }
+
+    resume(cb){
+        try{ fs.unlinkSync(this.pauseRequestPath()); }catch(e){ /* not there */ }
+        if (this.frozenSince === null) return cb(null);
+        const seconds = Math.round((new Date().getTime() - this.frozenSince) / 1000);
+        this.signalProcesses('SIGCONT', err => {
+            if (err) return cb(err);
+            this.frozenSince = null;
+            this.output.push(`[PATCH20] Continued by NodeODX after ${seconds} s frozen`);
+            logger.info(`Task ${this.uuid} continued after ${seconds} s frozen`);
+            cb(null);
+        });
+    }
+
     // Cancels the current task (unless it's already canceled)
     cancel(cb){
         if (this.status.code !== statusCodes.CANCELED){
@@ -281,9 +369,15 @@ module.exports = class Task{
                     // This might need to be fixed on ODM's end.
 
                     // During testing, proc is undefined
-                    if (proc) kill(proc.pid);
+                    if (proc){
+                        kill(proc.pid);
+                        // HikeAndMap [PATCH20]: a frozen process only acts on the kill once it runs again
+                        if (this.frozenSince !== null) kill(proc.pid, 'SIGCONT');
+                    }
                 });
                 this.runningProcesses = [];
+                this.frozenSince = null;
+                this.clearPauseFiles();
             }
 
             this.stopTrackingProcessingTime(true);
@@ -540,6 +634,9 @@ module.exports = class Task{
         };
 
         if (this.status.code === statusCodes.QUEUED){
+            // HikeAndMap [PATCH20]: a pause asked for in an earlier run does not carry over
+            this.frozenSince = null;
+            this.clearPauseFiles();
             this.startTrackingProcessingTime();
             this.dateStarted = new Date().getTime();
             this.setStatus(statusCodes.RUNNING);
@@ -658,7 +755,8 @@ module.exports = class Task{
             status: this.status,
             options: this.options,
             imagesCount: this.images !== undefined ? this.images.length : this.imagesCountEstimate,
-            progress: this.progress
+            progress: this.progress,
+            pause: this.pauseState() // HikeAndMap [PATCH20]
         };
     }
 

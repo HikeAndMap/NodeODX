@@ -583,6 +583,90 @@ app.post('/task/cancel', urlEncodedBodyParser, jsonBodyParser, authCheck, uuidCh
 });
 
 /** @swagger
+ * /task/pause:
+ *    post:
+ *      description: HikeAndMap [PATCH20]. Pauses a running task after its current step - ODX waits before its next program or stage, the memory of the step before is free - until /task/resume. /task/:uuid/info then reports pause.state "requested", and "paused" once it waits.
+ *      parameters:
+ *        -
+ *          name: uuid
+ *          in: body
+ *          description: UUID of the task
+ *          required: true
+ *          schema:
+ *            type: string
+ *        -
+ *          name: token
+ *          in: query
+ *          description: 'Token required for authentication (when authentication is required).'
+ *          required: false
+ *          type: string
+ *      responses:
+ *        200:
+ *          description: Command Received
+ *          schema:
+ *            $ref: "#/definitions/Response"
+ */
+app.post('/task/pause', urlEncodedBodyParser, jsonBodyParser, authCheck, uuidCheck, (req, res) => {
+    taskManager.pause(req.body.uuid, successHandler(res));
+});
+
+/** @swagger
+ * /task/freeze:
+ *    post:
+ *      description: HikeAndMap [PATCH20]. Freezes a running task at once (SIGSTOP to all its processes), also inside a long step; its memory stays taken until the system moves it to swap. /task/:uuid/info reports pause.state "frozen". Continued with /task/resume.
+ *      parameters:
+ *        -
+ *          name: uuid
+ *          in: body
+ *          description: UUID of the task
+ *          required: true
+ *          schema:
+ *            type: string
+ *        -
+ *          name: token
+ *          in: query
+ *          description: 'Token required for authentication (when authentication is required).'
+ *          required: false
+ *          type: string
+ *      responses:
+ *        200:
+ *          description: Command Received
+ *          schema:
+ *            $ref: "#/definitions/Response"
+ */
+app.post('/task/freeze', urlEncodedBodyParser, jsonBodyParser, authCheck, uuidCheck, (req, res) => {
+    taskManager.freeze(req.body.uuid, successHandler(res));
+});
+
+/** @swagger
+ * /task/resume:
+ *    post:
+ *      description: HikeAndMap [PATCH20]. Continues a paused or frozen task (removes the pause request, SIGCONT to a frozen task).
+ *      parameters:
+ *        -
+ *          name: uuid
+ *          in: body
+ *          description: UUID of the task
+ *          required: true
+ *          schema:
+ *            type: string
+ *        -
+ *          name: token
+ *          in: query
+ *          description: 'Token required for authentication (when authentication is required).'
+ *          required: false
+ *          type: string
+ *      responses:
+ *        200:
+ *          description: Command Received
+ *          schema:
+ *            $ref: "#/definitions/Response"
+ */
+app.post('/task/resume', urlEncodedBodyParser, jsonBodyParser, authCheck, uuidCheck, (req, res) => {
+    taskManager.resume(req.body.uuid, successHandler(res));
+});
+
+/** @swagger
  * /task/remove:
  *    post:
  *      description: Removes a task and deletes all of its assets

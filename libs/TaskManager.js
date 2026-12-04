@@ -247,6 +247,22 @@ class TaskManager{
         }
     }
 
+    // HikeAndMap [PATCH20]: pause a running task after its current step, freeze it at once, or continue it
+    pause(uuid, cb){
+        let task = this.find(uuid, cb);
+        if (task) task.pause(cb);
+    }
+
+    freeze(uuid, cb){
+        let task = this.find(uuid, cb);
+        if (task) task.freeze(cb);
+    }
+
+    resume(uuid, cb){
+        let task = this.find(uuid, cb);
+        if (task) task.resume(cb);
+    }
+
     // Removes a task from the system.
     // Before being removed, the task is canceled.
     remove(uuid, cb){
